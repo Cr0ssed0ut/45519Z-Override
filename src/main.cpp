@@ -31,20 +31,7 @@ void on_center_button() {
 void initialize() {
     pros::lcd::initialize(); // initialize brain screen
     chassis.calibrate(); // calibrate sensors
-    lift_encoder.reset_position(); // reset lift encoder position to 0
-
-    toggle_motor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD); // set toggle motor to hold position when not moving
-    lift_encoder.set_position(0);
     
-    lift_motor_group.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD); // set lift motors to hold position when not moving
-    lift_motor_group.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES); // set lift motors to use degrees for encoder units
-    lift_motor_group.tare_position(); // reset lift motors position to 0
-    
-    claw_motor.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES); // set claw motor to use degrees for encoder units
-    claw_motor.tare_position(); // reset claw motor position to 0
-
-    flipper_motor.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES); // set flipper motor to use degrees for encoder units
-    flipper_motor.tare_position(); // reset flipper motor position to 0
 
 
     // print position to brain screen
@@ -55,7 +42,7 @@ void initialize() {
 
             pros::lcd::print(0, "X: %2f  Y: %2f", pose.x, pose.y);
             pros::lcd::print(1, "Theta: %2f", pose.theta); // heading
-            pros::lcd::print(2, "Lift Pose (cDeg): %2d", lift_encoder.get_position()/100); // lift position
+            pros::lcd::print(2, "Lift Pose (cDeg): %2d", lift_motor.get_position()); // lift position
 
 
             // delay to save resources
@@ -118,7 +105,21 @@ bool claw_open = false;
 
 
 void opcontrol() {
+    claw_motor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
+
+    lift_motor.tare_position_all(); // reset lift encoder position to 0
+    intake_motor.tare_position(); // reset intake motor position to 0
+
+    lift_motor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD); // set lift motors to hold position when not moving
+    lift_motor.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES); // set lift motors to use degrees for encoder units
+    lift_motor.tare_position_all(); // reset lift motors position to 0
     
+    claw_motor.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES); // set claw motor to use degrees for encoder units
+    claw_motor.tare_position_all(); // reset claw motor position to 0
+
+    flipper_motor.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES); // set flipper motor to use degrees for encoder units
+    flipper_motor.tare_position_all(); // reset flipper motor position to 0
+
     // loop forever
     while (true) {
 
@@ -129,83 +130,89 @@ void opcontrol() {
         // move the robot
         chassis.arcade(leftY, rightX);
 
-        // control the lift motors with buttons R1 and R2
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)) {
-            lift_motor_group.move_velocity(400);
-        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)) {
-            lift_motor_group.move_velocity(-85);
-        } else {
-            lift_motor_group.move_velocity(0);
-        }
-
-
-        //flip flipper with Right, hold, else return to neutral
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_RIGHT)) {
-            // put flipper up
-            flipper_motor.move_absolute(225,75);
-            flipper_motor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
-            pros::delay(20);    
-        } else {
-            // return flipper to neutral position
-            flipper_motor.move_absolute(0,55);
-            flipper_motor.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-        }
-
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
-
-            toggle_motor.move_velocity(400);
-
-        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_A) 
-                   && controller.get_digital(pros::E_CONTROLLER_DIGITAL_X)) {
-
-            toggle_motor.move_relative(-940, 400);
-            toggle_motor.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
-            pros::delay(300);
-
-        } else if (!controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1) 
-                   && !controller.get_digital(pros::E_CONTROLLER_DIGITAL_A) 
-                   && !controller.get_digital(pros::E_CONTROLLER_DIGITAL_X)) {
-
-            toggle_motor.move_velocity(0);
-        }
-
         
-        //spin claw outwards with Y
-        static bool clawPaused = true;
         
+        // Claw control state
+        static bool clawRunning = false;
+        static bool clawOutwardActive = false;
+        static double clawOutwardTarget = 0;
 
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_Y)) {
-            claw_motor.move_velocity(-400);
-        } else if (!clawPaused){
-            claw_motor.move_velocity(400);
+        static uint32_t clawStartTime = 0;
+        const uint32_t CLAW_TIMEOUT = 600; // ms
+
+        // Read button states
+        bool yPressed = controller.get_digital_new_press(
+            pros::E_CONTROLLER_DIGITAL_Y
+        );
+
+        bool aPressed = controller.get_digital_new_press(
+            pros::E_CONTROLLER_DIGITAL_A
+        );
+
+        bool l2Held = controller.get_digital(
+            pros::E_CONTROLLER_DIGITAL_L2
+        );
+
+        // A: Toggle continuous claw rotation
+        if (aPressed) {
+            clawRunning = !clawRunning;
         }
 
-        // L2: toggle pause/resume on the button's rising edge
-        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L2)) {
-            clawPaused = !clawPaused;
-            if (clawPaused) {
+        // Y: Start outward movement
+        if (yPressed) {
+            clawOutwardTarget = claw_motor.get_position() - 300;
+            clawOutwardActive = true;
+            clawStartTime = pros::millis();
+        }
+
+        // Y: Outward movement with timeout
+        else if (clawOutwardActive) {
+
+            // Check timeout
+            if (pros::millis() - clawStartTime >= CLAW_TIMEOUT) {
+                clawOutwardActive = false;
                 claw_motor.move_velocity(0);
-            } else {
-                claw_motor.move_velocity(400);
+            }
+
+            // Continue movement
+            else {
+                claw_motor.move_absolute(clawOutwardTarget, 400);
+
+                double error = clawOutwardTarget - claw_motor.get_position();
+
+                // Target reached
+                if (error > -5 && error < 5) {
+                    clawOutwardActive = false;
+                    claw_motor.move_velocity(clawRunning ? 400 : 0);
+                }
             }
         }
-        time_elapsed += 50;
 
-        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
+        // Normal continuous rotation
+        else {
+            claw_motor.move_velocity(clawRunning ? 400 : 0);
+        }
+
+
+        // Intake control
+        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L2)) {
             intake_motor.move_velocity(-400);
-        } else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_LEFT)) {
+        }
+        else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_L1)) {
             intake_motor.move_velocity(400);
-        } else {
+        }
+        else {
             intake_motor.move_velocity(0);
         }
 
-        // delay to save resources
-        pros::delay(50);
-        
-        if (claw_open && controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_RIGHT) || controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y)) {
-            claw_open = !claw_open;
-        } else if (!claw_open && controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_RIGHT) || controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y)) {
-            claw_open = !claw_open;
+        if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)) {
+            lift_motor.move_velocity(-400);
+        }
+        else if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_R1)) {
+            lift_motor.move_velocity(400);
+        }
+        else {
+            lift_motor.move_velocity(0);
         }
     }
 }

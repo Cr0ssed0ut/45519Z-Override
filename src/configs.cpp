@@ -3,25 +3,31 @@
 #include "pros/distance.hpp"
 #include "pros/rotation.hpp"
 
-// left motor group
-pros::MotorGroup left_motor_group({-12,-7}, pros::MotorGears::blue);
-// right motor group
-pros::MotorGroup right_motor_group({8,19}, pros::MotorGears::blue);
+pros::MotorGroup left_motor_group({-4, -19, -16}, pros::MotorGearset::blue);
+pros::MotorGroup right_motor_group({13, 12, 11}, pros::MotorGearset::blue);
 
-pros::MotorGroup lift_motor_group({4,-9}, pros::MotorGears::red);
 
-pros::Motor toggle_motor(18, pros::MotorGears::green);
-pros::Motor claw_motor(3, pros::MotorGears::green);
-pros::Motor flipper_motor(11, pros::MotorGears::green);
-pros::Motor intake_motor(15, pros::MotorGears::green);
 
-pros::adi::Pneumatics piston('a', false, true);
-pros::Rotation lift_encoder(16);
+// X-drive, mecanum or H-drive: see the docs (Guide > Drive Types) for the motors to make here and
+// the line to add to runPreAutonomous() in src/rw-user.cpp
 
-pros::Distance left_dist(13);
-pros::Distance front_dist(2);
-pros::Distance right_dist(20);
-pros::Distance back_dist(99);
+pros::Imu inertial_sensor(18);
+
+// Tracking wheels (a negative port reverses one). Give them any free ports if you don't use tracking wheels
+pros::Rotation horizontal_tracker(5);
+pros::Rotation vertical_tracker(6);
+
+// Distance reset sensors. Give them any free ports if you don't use distance resets
+pros::Distance front_sensor(7);
+pros::Distance left_sensor(8);
+pros::Distance right_sensor(9);
+pros::Distance back_sensor(10);
+
+// Your own devices
+pros::Motor intake_motor(1, pros::MotorGearset::green);
+pros::Motor lift_motor(15, pros::MotorGearset::red);
+pros::Motor claw_motor(21,pros::MotorGearset::green);
+pros::Motor flipper_motor(3, pros::MotorGearset::green);
 
 
 
@@ -31,14 +37,14 @@ lemlib::ExpoDriveCurve steer_curve(3,10,1.02);
 
 lemlib::Drivetrain drivetrain(&left_motor_group, // left motor group
                               &right_motor_group, // right motor group
-                              10.5, // 10.5 inch track width
-                              lemlib::Omniwheel::NEW_275, // using new 2.75" omnis
-                              450, // drivetrain rpm is 450
-                              2 // horizontal drift is 2 (for now)
+                              10.75, // 10.5 inch track width
+                              lemlib::Omniwheel::NEW_325, // using new 2.75" omnis
+                              360, // drivetrain rpm is 360
+                              4 // horizontal drift is 2 (for now)
 );
 
 // imu
-pros::Imu imu(17);
+pros::Imu imu(18);
 // horizontal tracking wheel encoder
 pros::Rotation horizontal_encoder(99);
 // vertical tracking wheel encoder
@@ -57,9 +63,9 @@ lemlib::OdomSensors sensors(nullptr, // vertical tracking wheel 1, set to null
 );
 
 // lateral PID controller
-lemlib::ControllerSettings lateral_controller(10, // proportional gain (kP)
+lemlib::ControllerSettings lateral_controller(8, // proportional gain (kP)
                                               0, // integral gain (kI)
-                                              4, // derivative gain (kD)
+                                              6, // derivative gain (kD)
                                               3, // anti windup
                                               1, // small error range, in inches
                                               100, // small error range timeout, in milliseconds
@@ -69,7 +75,7 @@ lemlib::ControllerSettings lateral_controller(10, // proportional gain (kP)
 );
 
 // angular PID controller
-lemlib::ControllerSettings angular_controller(2.5, // proportional gain (kP)
+lemlib::ControllerSettings angular_controller(2, // proportional gain (kP)
                                               0, // integral gain (kI)
                                               12, // derivative gain (kD)
                                               3, // anti windup
